@@ -4,6 +4,7 @@ namespace App\Controller\Api;
 
 use App\Entity\Vehicule;
 use App\Repository\VehiculeRepository;
+use App\Service\Serialiseur;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -16,6 +17,7 @@ class VehiculeController extends AbstractController
 {
     public function __construct(
         private readonly VehiculeRepository $vehiculeRepository,
+        private readonly Serialiseur $serialiseur,
     ) {
     }
 
@@ -65,7 +67,7 @@ class VehiculeController extends AbstractController
 
         $vehicules = $this->vehiculeRepository->search($filtres);
 
-        return $this->json(array_map($this->serializeVehicule(...), $vehicules));
+        return $this->json(array_map($this->serialiseur->vehicule(...), $vehicules));
     }
 
     /**
@@ -84,40 +86,6 @@ class VehiculeController extends AbstractController
             return $this->json(['error' => 'Véhicule introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        return $this->json($this->serializeVehicule($vehicule));
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function serializeVehicule(Vehicule $vehicule): array
-    {
-        $categorie = $vehicule->getCategorie();
-        $marque = $vehicule->getMarque();
-        $typeCarburant = $vehicule->getTypeCarburantRef();
-        $boiteVitesse = $vehicule->getBoiteVitesseRef();
-
-        return [
-            'id' => $vehicule->getId()?->toRfc4122(),
-            'matricule' => $vehicule->getMatricule(),
-            'modele' => $vehicule->getModele(),
-            'prix_jour' => (float) $vehicule->getPrixJour(),
-            'etat' => $vehicule->getEtat(),
-            'image_url' => $vehicule->getImageUrl(),
-            'description' => $vehicule->getDescription(),
-            'marque_id' => $marque?->getId()?->toRfc4122(),
-            'marque' => $marque?->getNom(),
-            'categorie_id' => $categorie?->getId()?->toRfc4122(),
-            'categorie' => $categorie?->getDescription(),
-            'created_at' => $vehicule->getCreatedAt()?->format(\DATE_ATOM),
-            'kilometrage' => $vehicule->getKilometrage(),
-            'type_carburant' => $vehicule->getTypeCarburant(),
-            'type_carburant_id' => $typeCarburant?->getId()?->toRfc4122(),
-            'type_carburant_libelle' => $typeCarburant?->getLibelle(),
-            'boite_vitesse' => $vehicule->getBoiteVitesse(),
-            'boite_vitesse_id' => $boiteVitesse?->getId()?->toRfc4122(),
-            'boite_vitesse_libelle' => $boiteVitesse?->getLibelle(),
-            'type_voiture' => $vehicule->getTypeVoiture(),
-        ];
+        return $this->json($this->serialiseur->vehicule($vehicule));
     }
 }

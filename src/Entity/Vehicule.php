@@ -30,6 +30,16 @@ class Vehicule
     #[ORM\Column(name: 'etat', type: 'string', length: 30, options: ['default' => 'disponible'])]
     private string $etat = 'disponible';
 
+    #[ORM\Column(name: 'caution', type: 'decimal', precision: 10, scale: 2, options: ['default' => '3000.00'])]
+    private string $caution = '3000.00';
+
+    #[ORM\Column(name: 'prochaine_vidange', type: 'integer', nullable: true)]
+    private ?int $prochaineVidange = null;
+
+    /** @var list<string> */
+    #[ORM\Column(name: 'besoins_techniques', type: 'json', options: ['default' => '[]'])]
+    private array $besoinsTechniques = [];
+
     #[ORM\Column(name: 'image_url', type: 'text', nullable: true)]
     private ?string $imageUrl = null;
 
@@ -128,6 +138,63 @@ class Vehicule
     public function setEtat(string $etat): static
     {
         $this->etat = $etat;
+
+        return $this;
+    }
+
+    public function getCaution(): string
+    {
+        return $this->caution;
+    }
+
+    public function setCaution(string $caution): static
+    {
+        $this->caution = $caution;
+
+        return $this;
+    }
+
+    public function getProchaineVidange(): ?int
+    {
+        return $this->prochaineVidange;
+    }
+
+    public function setProchaineVidange(?int $prochaineVidange): static
+    {
+        $this->prochaineVidange = $prochaineVidange;
+
+        return $this;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getBesoinsTechniques(): array
+    {
+        return array_values(array_map('strval', $this->besoinsTechniques ?? []));
+    }
+
+    /**
+     * @param list<string> $besoinsTechniques
+     */
+    public function setBesoinsTechniques(array $besoinsTechniques): static
+    {
+        $this->besoinsTechniques = array_values(array_map('strval', $besoinsTechniques));
+
+        return $this;
+    }
+
+    public function ajouterBesoinTechnique(string $besoin): static
+    {
+        $besoin = trim($besoin);
+        if ($besoin === '') {
+            return $this;
+        }
+        $besoins = $this->getBesoinsTechniques();
+        if (!in_array($besoin, $besoins, true)) {
+            $besoins[] = $besoin;
+        }
+        $this->besoinsTechniques = $besoins;
 
         return $this;
     }

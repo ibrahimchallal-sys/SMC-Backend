@@ -39,6 +39,9 @@ class Utilisateur implements UserInterface, PasswordAuthenticatedUserInterface
     #[ORM\Column(name: 'role', type: 'string', length: 20, options: ['default' => self::ROLE_CLIENT])]
     private string $role = self::ROLE_CLIENT;
 
+    #[ORM\Column(name: 'actif', type: 'boolean', options: ['default' => true])]
+    private bool $actif = true;
+
     #[ORM\Column(name: 'created_at', type: 'timestamptz_immutable', nullable: true)]
     private ?\DateTimeImmutable $createdAt = null;
 
@@ -133,6 +136,23 @@ class Utilisateur implements UserInterface, PasswordAuthenticatedUserInterface
     public function setRole(string $role): static
     {
         $this->role = $role;
+
+        return $this;
+    }
+
+    public function isActif(): bool
+    {
+        return $this->actif;
+    }
+
+    public function getActif(): bool
+    {
+        return $this->actif;
+    }
+
+    public function setActif(bool $actif): static
+    {
+        $this->actif = $actif;
 
         return $this;
     }

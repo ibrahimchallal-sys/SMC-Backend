@@ -18,10 +18,14 @@ class Categorie
     #[ORM\CustomIdGenerator(class: 'doctrine.uuid_generator')]
     private ?Uuid $id = null;
 
-    // NOTE: the existing Supabase table `categories` only has `id` and `description`
-    // (no `nom` column, unlike the cahier des charges).
+    #[ORM\Column(name: 'nom', type: 'string', length: 100, options: ['default' => ''])]
+    private string $nom = '';
+
     #[ORM\Column(name: 'description', type: 'text', nullable: true)]
     private ?string $description = null;
+
+    #[ORM\Column(name: 'caution', type: 'decimal', precision: 10, scale: 2, options: ['default' => '3000.00'])]
+    private string $caution = '3000.00';
 
     /** @var Collection<int, Vehicule> */
     #[ORM\OneToMany(targetEntity: Vehicule::class, mappedBy: 'categorie')]
@@ -37,6 +41,18 @@ class Categorie
         return $this->id;
     }
 
+    public function getNom(): string
+    {
+        return $this->nom;
+    }
+
+    public function setNom(string $nom): static
+    {
+        $this->nom = $nom;
+
+        return $this;
+    }
+
     public function getDescription(): ?string
     {
         return $this->description;
@@ -45,6 +61,18 @@ class Categorie
     public function setDescription(?string $description): static
     {
         $this->description = $description;
+
+        return $this;
+    }
+
+    public function getCaution(): string
+    {
+        return $this->caution;
+    }
+
+    public function setCaution(string $caution): static
+    {
+        $this->caution = $caution;
 
         return $this;
     }

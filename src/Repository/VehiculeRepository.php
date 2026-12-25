@@ -20,6 +20,10 @@ class VehiculeRepository extends ServiceEntityRepository
 
     public function findOneWithRelations(string $id): ?Vehicule
     {
+        if (!Uuid::isValid($id)) {
+            return null;
+        }
+
         return $this->createQueryBuilder('v')
             ->leftJoin('v.marque', 'm')->addSelect('m')
             ->leftJoin('v.categorie', 'c')->addSelect('c')
@@ -29,6 +33,39 @@ class VehiculeRepository extends ServiceEntityRepository
             ->setParameter('id', $id)
             ->getQuery()
             ->getOneOrNullResult();
+    }
+
+    /**
+     * @return list<Vehicule>
+     */
+    public function findAllWithRelations(): array
+    {
+        return $this->createQueryBuilder('v')
+            ->leftJoin('v.marque', 'm')->addSelect('m')
+            ->leftJoin('v.categorie', 'c')->addSelect('c')
+            ->leftJoin('v.typeCarburantRef', 'tc')->addSelect('tc')
+            ->leftJoin('v.boiteVitesseRef', 'bv')->addSelect('bv')
+            ->orderBy('v.matricule', 'ASC')
+            ->addOrderBy('v.modele', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
+
+    /**
+     * Vrai si un véhicule porte déjà cette matricule (hors véhicule exclu).
+     */
+    public function matriculeDejaUtilisee(string $matricule, ?string $idAExclure = null): bool
+    {
+        $qb = $this->createQueryBuilder('v')
+            ->select('COUNT(v.id)')
+            ->andWhere('LOWER(v.matricule) = LOWER(:matricule)')
+            ->setParameter('matricule', $matricule);
+
+        if ($idAExclure !== null) {
+            $qb->andWhere('v.id != :id')->setParameter('id', $idAExclure);
+        }
+
+        return (int) $qb->getQuery()->getSingleScalarResult() > 0;
     }
 
     /**
@@ -72,6 +109,7 @@ class VehiculeRepository extends ServiceEntityRepository
                 'LOWER(v.modele) LIKE :q'
                 . " OR LOWER(v.matricule) LIKE :q"
                 . " OR LOWER(COALESCE(m.nom, '')) LIKE :q"
+                . " OR LOWER(COALESCE(c.nom, '')) LIKE :q"
                 . " OR LOWER(COALESCE(c.description, '')) LIKE :q"
                 . " OR LOWER(COALESCE(v.typeVoiture, '')) LIKE :q"
                 . " OR LOWER(COALESCE(tc.libelle, '')) LIKE :q"
@@ -81,7 +119,16 @@ class VehiculeRepository extends ServiceEntityRepository
         }
 
         $this->appliquerFiltreTexteOuId($qb, 'm', 'nom', 'marque', (string) ($filtres['marque'] ?? ''));
-        $this->appliquerFiltreTexteOuId($qb, 'c', 'description', 'categorie', (string) ($filtres['categorie'] ?? ''));
+
+        $categorie = trim((string) ($filtres['categorie'] ?? ''));
+        if ($categorie !== '') {
+            if (Uuid::isValid($categorie)) {
+                $qb->andWhere('c.id = :categorie')->setParameter('categorie', $categorie);
+            } else {
+                $qb->andWhere('LOWER(COALESCE(c.nom, \'\')) = LOWER(:categorie) OR LOWER(COALESCE(c.description, \'\')) = LOWER(:categorie)')
+                    ->setParameter('categorie', $categorie);
+            }
+        }
 
         $carburant = trim((string) ($filtres['carburant'] ?? ''));
         if ($carburant !== '') {

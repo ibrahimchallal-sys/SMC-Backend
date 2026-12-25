@@ -11,6 +11,7 @@ use Symfony\Component\Uid\Uuid;
 class Caution
 {
     public const STATUT_EN_ATTENTE = 'en_attente';
+    public const STATUT_ENCAISSEE = 'encaissee';
     public const STATUT_RETENUE = 'retenue';
     public const STATUT_RESTITUEE = 'restituee';
 
@@ -25,6 +26,9 @@ class Caution
 
     #[ORM\Column(name: 'statut', type: 'string', length: 30, options: ['default' => self::STATUT_EN_ATTENTE])]
     private string $statut = self::STATUT_EN_ATTENTE;
+
+    #[ORM\Column(name: 'note', type: 'text', nullable: true)]
+    private ?string $note = null;
 
     #[ORM\OneToOne(targetEntity: Reservation::class, inversedBy: 'caution')]
     #[ORM\JoinColumn(name: 'reservation_id', referencedColumnName: 'id', nullable: false, unique: true, onDelete: 'CASCADE')]
@@ -63,6 +67,18 @@ class Caution
     public function setStatut(string $statut): static
     {
         $this->statut = $statut;
+
+        return $this;
+    }
+
+    public function getNote(): ?string
+    {
+        return $this->note;
+    }
+
+    public function setNote(?string $note): static
+    {
+        $this->note = $note;
 
         return $this;
     }

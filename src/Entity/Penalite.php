@@ -10,6 +10,9 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Table(name: 'penalites')]
 class Penalite
 {
+    public const STATUT_A_PAYER = 'a_payer';
+    public const STATUT_PAYEE = 'payee';
+
     #[ORM\Id]
     #[ORM\Column(name: 'id', type: 'uuid', unique: true)]
     #[ORM\GeneratedValue(strategy: 'CUSTOM')]
@@ -21,6 +24,15 @@ class Penalite
 
     #[ORM\Column(name: 'montant', type: 'decimal', precision: 12, scale: 2)]
     private string $montant = '0.00';
+
+    #[ORM\Column(name: 'taux', type: 'decimal', precision: 5, scale: 2, options: ['default' => '1.50'])]
+    private string $taux = '1.50';
+
+    #[ORM\Column(name: 'statut', type: 'string', length: 20, options: ['default' => self::STATUT_A_PAYER])]
+    private string $statut = self::STATUT_A_PAYER;
+
+    #[ORM\Column(name: 'note', type: 'text', nullable: true)]
+    private ?string $note = null;
 
     #[ORM\OneToOne(targetEntity: Reservation::class, inversedBy: 'penalite')]
     #[ORM\JoinColumn(name: 'reservation_id', referencedColumnName: 'id', nullable: false, unique: true, onDelete: 'CASCADE')]
@@ -59,6 +71,42 @@ class Penalite
     public function setMontant(string $montant): static
     {
         $this->montant = $montant;
+
+        return $this;
+    }
+
+    public function getTaux(): string
+    {
+        return $this->taux;
+    }
+
+    public function setTaux(string $taux): static
+    {
+        $this->taux = $taux;
+
+        return $this;
+    }
+
+    public function getStatut(): string
+    {
+        return $this->statut;
+    }
+
+    public function setStatut(string $statut): static
+    {
+        $this->statut = $statut;
+
+        return $this;
+    }
+
+    public function getNote(): ?string
+    {
+        return $this->note;
+    }
+
+    public function setNote(?string $note): static
+    {
+        $this->note = $note;
 
         return $this;
     }

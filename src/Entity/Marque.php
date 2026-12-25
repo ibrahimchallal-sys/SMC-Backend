@@ -21,6 +21,9 @@ class Marque
     #[ORM\Column(name: 'nom', type: 'string', length: 100, unique: true)]
     private string $nom = '';
 
+    #[ORM\Column(name: 'pays', type: 'string', length: 100, options: ['default' => ''])]
+    private string $pays = '';
+
     /** @var Collection<int, Vehicule> */
     #[ORM\OneToMany(targetEntity: Vehicule::class, mappedBy: 'marque')]
     private Collection $vehicules;
@@ -43,6 +46,18 @@ class Marque
     public function setNom(string $nom): static
     {
         $this->nom = $nom;
+
+        return $this;
+    }
+
+    public function getPays(): string
+    {
+        return $this->pays;
+    }
+
+    public function setPays(string $pays): static
+    {
+        $this->pays = $pays;
 
         return $this;
     }

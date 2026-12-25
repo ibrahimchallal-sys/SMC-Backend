@@ -4,6 +4,7 @@ namespace App\Controller\Api;
 
 use App\Entity\Utilisateur;
 use App\Repository\UtilisateurRepository;
+use App\Service\Serialiseur;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -21,6 +22,7 @@ class AuthController extends AbstractController
         private readonly EntityManagerInterface $entityManager,
         private readonly UtilisateurRepository $utilisateurRepository,
         private readonly UserPasswordHasherInterface $passwordHasher,
+        private readonly Serialiseur $serialiseur,
     ) {
     }
 
@@ -84,6 +86,7 @@ class AuthController extends AbstractController
             ->setEmail($email)
             ->setTelephone($telephone !== '' ? $telephone : null)
             ->setRole(Utilisateur::ROLE_CLIENT)
+            ->setActif(true)
             ->setCreatedAt(new \DateTimeImmutable());
 
         $utilisateur->setMotDePasseHash($this->passwordHasher->hashPassword($utilisateur, $password));
@@ -104,7 +107,7 @@ class AuthController extends AbstractController
         return $this->json(
             [
                 'message' => 'Compte créé avec succès.',
-                'utilisateur' => $this->serialiserUtilisateur($utilisateur),
+                'utilisateur' => $this->serialiseur->utilisateurAuth($utilisateur),
             ],
             Response::HTTP_CREATED,
         );
@@ -130,22 +133,6 @@ class AuthController extends AbstractController
             return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
         }
 
-        return $this->json(['utilisateur' => $this->serialiserUtilisateur($utilisateur)]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function serialiserUtilisateur(Utilisateur $utilisateur): array
-    {
-        return [
-            'id' => $utilisateur->getId()?->toRfc4122(),
-            'nom' => $utilisateur->getNom(),
-            'email' => $utilisateur->getEmail(),
-            'telephone' => $utilisateur->getTelephone(),
-            'role' => $utilisateur->getRole(),
-            'roles' => $utilisateur->getRoles(),
-            'created_at' => $utilisateur->getCreatedAt()?->format(\DATE_ATOM),
-        ];
+        return $this->json(['utilisateur' => $this->serialiseur->utilisateurAuth($utilisateur)]);
     }
 }

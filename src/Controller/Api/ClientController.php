@@ -3,15 +3,16 @@
 namespace App\Controller\Api;
 
 use App\Entity\Notification;
-use App\Entity\Parametre;
 use App\Entity\Reservation;
 use App\Entity\Utilisateur;
 use App\Entity\Vehicule;
 use App\Exception\ReservationException;
 use App\Repository\NotificationRepository;
-use App\Repository\ParametreRepository;
 use App\Repository\ReservationRepository;
 use App\Repository\VehiculeRepository;
+use App\Service\NotificationService;
+use App\Service\Serialiseur;
+use App\Util\Normalisation;
 use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -41,7 +42,8 @@ class ClientController extends AbstractController
         private readonly ReservationRepository $reservationRepository,
         private readonly NotificationRepository $notificationRepository,
         private readonly VehiculeRepository $vehiculeRepository,
-        private readonly ParametreRepository $parametreRepository,
+        private readonly Serialiseur $serialiseur,
+        private readonly NotificationService $notifications,
     ) {
     }
 
@@ -56,21 +58,21 @@ class ClientController extends AbstractController
         }
         /** @var Utilisateur $utilisateur */
 
-        $tauxPenalite = $this->tauxPenalite();
+        $tauxPenalite = $this->serialiseur->tauxPenalite();
         $reservations = $this->reservationRepository->findByUtilisateurWithRelations($utilisateur);
         $notifications = $this->notificationRepository->findByUtilisateur($utilisateur);
         $vehicules = $this->vehiculeRepository->findAllDisponiblesPourClient();
 
         $reservationsSerialisees = array_map(
-            fn (Reservation $reservation): array => $this->serialiserReservation($reservation, $tauxPenalite),
+            fn (Reservation $reservation): array => $this->serialiseur->reservationClient($reservation, $tauxPenalite),
             $reservations,
         );
         $notificationsSerialisees = array_map(
-            fn (Notification $notification): array => $this->serialiserNotification($notification),
+            fn (Notification $notification): array => $this->serialiseur->notification($notification),
             $notifications,
         );
         $vehiculesSerialises = array_map(
-            fn (Vehicule $vehicule): array => $this->serialiserVehicule($vehicule),
+            fn (Vehicule $vehicule): array => $this->serialiseur->vehicule($vehicule),
             $vehicules,
         );
 
@@ -100,7 +102,7 @@ class ClientController extends AbstractController
         ));
 
         return $this->json([
-            'utilisateur' => $this->serialiserUtilisateur($utilisateur),
+            'utilisateur' => $this->serialiseur->utilisateurAuth($utilisateur),
             'taux_penalite' => $tauxPenalite,
             'aujourd_hui' => $aujourdHui,
             'reservations' => $reservationsSerialisees,
@@ -118,7 +120,8 @@ class ClientController extends AbstractController
 
     /**
      * Créer une réservation (statut initial `en_attente`) pour le client connecté.
-     * Body JSON : { vehicule_id, date_debut, date_fin_prevue } (YYYY-MM-DD).
+     * Body JSON : { vehicule_id, date_debut, date_fin_prevue, lieu?, options? }
+     * Les dates acceptent YYYY-MM-DD ou YYYY-MM-DDTHH:mm.
      * Verrouille la ligne du véhicule (SELECT ... FOR UPDATE) dans une transaction
      * et vérifie l'absence de chevauchement avant insertion.
      */
@@ -146,9 +149,12 @@ class ClientController extends AbstractController
         }
         [$debut, $fin] = $dates;
 
+        $lieu = isset($data['lieu']) ? trim((string) $data['lieu']) : '';
+        $options = Normalisation::listeTextes($data['options'] ?? []);
+
         try {
             $reservation = $this->entityManager->wrapInTransaction(
-                function () use ($utilisateur, $vehiculeId, $debut, $fin): Reservation {
+                function () use ($utilisateur, $vehiculeId, $debut, $fin, $lieu, $options): Reservation {
                     $vehicule = $this->vehiculeRepository->verrouiller($vehiculeId);
                     if (!$vehicule instanceof Vehicule) {
                         throw new ReservationException('Véhicule introuvable.', Response::HTTP_NOT_FOUND);
@@ -167,10 +173,12 @@ class ClientController extends AbstractController
                         ->setDateFinPrevue($fin)
                         ->setStatut(Reservation::STATUT_EN_ATTENTE)
                         ->setPrixJour($vehicule->getPrixJour())
+                        ->setLieu($lieu !== '' ? $lieu : null)
+                        ->setOptions($options)
                         ->setCreatedAt(new \DateTimeImmutable());
 
                     $this->entityManager->persist($reservation);
-                    $this->ajouterNotification(
+                    $this->notifications->envoyer(
                         $utilisateur,
                         sprintf(
                             'Votre réservation pour %s du %s au %s est en attente de confirmation.',
@@ -198,14 +206,15 @@ class ClientController extends AbstractController
         return $this->json(
             [
                 'message' => 'Réservation créée. Elle est en attente de confirmation.',
-                'reservation' => $this->serialiserReservation($reservation, $this->tauxPenalite()),
+                'reservation' => $this->serialiseur->reservationClient($reservation, $this->serialiseur->tauxPenalite()),
             ],
             Response::HTTP_CREATED,
         );
     }
 
     /**
-     * Modifier les dates d'une réservation du client (en attente ou confirmée uniquement).
+     * Modifier les dates d'une réservation du client (en attente ou confirmée,
+     * avant la date de début uniquement).
      */
     #[Route('/{id}/reservations/{reservationId}', name: 'reservations_modifier', methods: ['PATCH'])]
     public function modifierReservation(
@@ -259,6 +268,12 @@ class ClientController extends AbstractController
                             Response::HTTP_CONFLICT,
                         );
                     }
+                    if ($fraiche->getDateDebut() <= new \DateTimeImmutable('today')) {
+                        throw new ReservationException(
+                            'Une réservation ne peut être modifiée qu’avant sa date de début.',
+                            Response::HTTP_CONFLICT,
+                        );
+                    }
                     if ($this->reservationRepository->existeChevauchement($vehicule, $debut, $fin, $fraiche->getId())) {
                         throw new ReservationException('Ce véhicule est déjà réservé sur cette période.', Response::HTTP_CONFLICT);
                     }
@@ -267,7 +282,7 @@ class ClientController extends AbstractController
                         ->setDateDebut($debut)
                         ->setDateFinPrevue($fin);
 
-                    $this->ajouterNotification(
+                    $this->notifications->envoyer(
                         $utilisateur,
                         sprintf(
                             'Votre réservation pour %s a été modifiée : du %s au %s.',
@@ -294,12 +309,13 @@ class ClientController extends AbstractController
 
         return $this->json([
             'message' => 'Réservation modifiée.',
-            'reservation' => $this->serialiserReservation($reservation, $this->tauxPenalite()),
+            'reservation' => $this->serialiseur->reservationClient($reservation, $this->serialiseur->tauxPenalite()),
         ]);
     }
 
     /**
-     * Annuler une réservation du client (en attente ou confirmée uniquement).
+     * Annuler une réservation du client : uniquement avant la date de début et
+     * tant qu'elle est en attente ou confirmée.
      */
     #[Route('/{id}/reservations/{reservationId}/annuler', name: 'reservations_annuler', methods: ['POST'])]
     public function annulerReservation(
@@ -336,9 +352,15 @@ class ClientController extends AbstractController
                     if (!in_array($fraiche->getStatut(), self::STATUTS_MODIFIABLES, true)) {
                         throw new ReservationException('Cette réservation ne peut plus être annulée.', Response::HTTP_CONFLICT);
                     }
+                    if ($fraiche->getDateDebut() <= new \DateTimeImmutable('today')) {
+                        throw new ReservationException(
+                            'Une réservation ne peut être annulée qu’avant sa date de début.',
+                            Response::HTTP_CONFLICT,
+                        );
+                    }
 
                     $fraiche->setStatut(Reservation::STATUT_ANNULEE);
-                    $this->ajouterNotification(
+                    $this->notifications->envoyer(
                         $utilisateur,
                         sprintf(
                             'Votre réservation pour %s du %s au %s a été annulée.',
@@ -358,7 +380,7 @@ class ClientController extends AbstractController
 
         return $this->json([
             'message' => 'Réservation annulée.',
-            'reservation' => $this->serialiserReservation($reservation, $this->tauxPenalite()),
+            'reservation' => $this->serialiseur->reservationClient($reservation, $this->serialiseur->tauxPenalite()),
         ]);
     }
 
@@ -426,12 +448,12 @@ class ClientController extends AbstractController
      */
     private function validerDates(array $data, array &$erreurs): ?array
     {
-        $debut = $this->parserDate(trim((string) ($data['date_debut'] ?? '')));
+        $debut = Normalisation::date((string) ($data['date_debut'] ?? ''));
         if ($debut === null) {
             $erreurs['date_debut'] = 'La date de début doit être au format YYYY-MM-DD.';
         }
 
-        $fin = $this->parserDate(trim((string) ($data['date_fin_prevue'] ?? '')));
+        $fin = Normalisation::date((string) ($data['date_fin_prevue'] ?? ''));
         if ($fin === null) {
             $erreurs['date_fin_prevue'] = 'La date de fin doit être au format YYYY-MM-DD.';
         }
@@ -455,51 +477,6 @@ class ClientController extends AbstractController
         return [$debut, $fin];
     }
 
-    private function parserDate(string $valeur): ?\DateTimeImmutable
-    {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $valeur)) {
-            return null;
-        }
-
-        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $valeur);
-
-        return $date !== false && $date->format('Y-m-d') === $valeur ? $date : null;
-    }
-
-    private function tauxPenalite(): float
-    {
-        $parametre = $this->parametreRepository->find(Parametre::SINGLETON_ID);
-
-        return $parametre instanceof Parametre ? (float) $parametre->getTauxPenalite() : 1.5;
-    }
-
-    /**
-     * Estimation en direct du retard d'une location en cours (jours entamés après
-     * la date de fin prévue). La pénalité définitive est enregistrée par le scheduler.
-     */
-    private function joursRetardEstime(Reservation $reservation): int
-    {
-        $fin = $reservation->getDateFinPrevue();
-        $aujourdHui = new \DateTimeImmutable('today');
-
-        if ($aujourdHui <= $fin) {
-            return 0;
-        }
-
-        return (int) $fin->diff($aujourdHui)->days;
-    }
-
-    private function ajouterNotification(Utilisateur $utilisateur, string $message): void
-    {
-        $notification = (new Notification())
-            ->setUtilisateur($utilisateur)
-            ->setMessage($message)
-            ->setLue(false)
-            ->setDateEnvoi(new \DateTimeImmutable());
-
-        $this->entityManager->persist($notification);
-    }
-
     private function estViolationChevauchement(DbalException $exception): bool
     {
         for ($courante = $exception; $courante !== null; $courante = $courante->getPrevious()) {
@@ -512,107 +489,5 @@ class ClientController extends AbstractController
         }
 
         return false;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function serialiserReservation(Reservation $reservation, float $tauxPenalite): array
-    {
-        $penalite = $reservation->getPenalite();
-        $penaliteSerialisee = null;
-
-        if ($penalite !== null) {
-            $penaliteSerialisee = [
-                'jours_retard' => $penalite->getJoursRetard(),
-                'montant' => (float) $penalite->getMontant(),
-                'estimee' => false,
-            ];
-        } elseif ($reservation->getStatut() === Reservation::STATUT_EN_COURS) {
-            $joursRetard = $this->joursRetardEstime($reservation);
-            if ($joursRetard > 0) {
-                $penaliteSerialisee = [
-                    'jours_retard' => $joursRetard,
-                    'montant' => round($joursRetard * (float) $reservation->getPrixJour() * $tauxPenalite, 2),
-                    'estimee' => true,
-                ];
-            }
-        }
-
-        $caution = $reservation->getCaution();
-
-        return [
-            'id' => $reservation->getId()?->toRfc4122(),
-            'date_debut' => $reservation->getDateDebut()->format('Y-m-d'),
-            'date_fin_prevue' => $reservation->getDateFinPrevue()->format('Y-m-d'),
-            'date_retour' => $reservation->getDateRetour()?->format('Y-m-d'),
-            'statut' => $reservation->getStatut(),
-            'prix_jour' => (float) $reservation->getPrixJour(),
-            'montant' => $reservation->getMontant() !== null
-                ? (float) $reservation->getMontant()
-                : round($reservation->getNombreJours() * (float) $reservation->getPrixJour(), 2),
-            'nombre_jours' => $reservation->getNombreJours(),
-            'created_at' => $reservation->getCreatedAt()?->format(\DATE_ATOM),
-            'vehicule' => $this->serialiserVehicule($reservation->getVehicule()),
-            'penalite' => $penaliteSerialisee,
-            'caution' => $caution !== null ? [
-                'montant' => (float) $caution->getMontant(),
-                'statut' => $caution->getStatut(),
-            ] : null,
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function serialiserVehicule(?Vehicule $vehicule): ?array
-    {
-        if (!$vehicule instanceof Vehicule) {
-            return null;
-        }
-
-        return [
-            'id' => $vehicule->getId()?->toRfc4122(),
-            'matricule' => $vehicule->getMatricule(),
-            'modele' => $vehicule->getModele(),
-            'marque' => $vehicule->getMarque()?->getNom(),
-            'categorie' => $vehicule->getCategorie()?->getDescription(),
-            'image_url' => $vehicule->getImageUrl(),
-            'prix_jour' => (float) $vehicule->getPrixJour(),
-            'etat' => $vehicule->getEtat(),
-            'type_carburant' => $vehicule->getTypeCarburant(),
-            'boite_vitesse' => $vehicule->getBoiteVitesse(),
-            'type_voiture' => $vehicule->getTypeVoiture(),
-            'kilometrage' => $vehicule->getKilometrage(),
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function serialiserNotification(Notification $notification): array
-    {
-        return [
-            'id' => $notification->getId()?->toRfc4122(),
-            'message' => $notification->getMessage(),
-            'lue' => (bool) ($notification->getLue() ?? false),
-            'date_envoi' => $notification->getDateEnvoi()?->format(\DATE_ATOM),
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function serialiserUtilisateur(Utilisateur $utilisateur): array
-    {
-        return [
-            'id' => $utilisateur->getId()?->toRfc4122(),
-            'nom' => $utilisateur->getNom(),
-            'email' => $utilisateur->getEmail(),
-            'telephone' => $utilisateur->getTelephone(),
-            'role' => $utilisateur->getRole(),
-            'roles' => $utilisateur->getRoles(),
-            'created_at' => $utilisateur->getCreatedAt()?->format(\DATE_ATOM),
-        ];
     }
 }
